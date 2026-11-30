@@ -1,7 +1,7 @@
+import math
 import time
 
 import numpy as np
-import rclpy
 from geometry_msgs.msg import Transform
 from scipy.spatial.transform import Rotation as R
 
@@ -349,12 +349,6 @@ class PmGonioSkills(PmSkillDomain):
         if not client.wait_for_service(1):
             raise PmRobotError(f"Client '{client.srv_name}' not available!")
 
-        # the request never changes
-        align_request = pm_moveit_srv.AlignGonio.Request()
-        align_request.execute_movement = True
-        align_request.endeffector_frame_override = component_alignment_frame
-        align_request.target_frame = target_alignment_frame
-
         log_message = []
         stage_1_moved = []
         stage_2_moved = []
@@ -412,10 +406,10 @@ class PmGonioSkills(PmSkillDomain):
             joint_1_pre = self.pm_robot_utils.get_current_joint_state(stage_1)
             joint_2_pre = self.pm_robot_utils.get_current_joint_state(stage_2)
 
-            align_response: pm_moveit_srv.AlignGonio.Response = client.call(align_request)
-            if align_response is None or not align_response.success:
-                detail = align_response.message if align_response is not None else 'no response'
-                raise PmRobotError(f"Aligning goniometer {side} failed! {detail}")
+            align_success, align_message = self._align_gonio(
+                side, component_alignment_frame, target_alignment_frame)
+            if not align_success:
+                raise PmRobotError(f"Aligning goniometer {side} failed! {align_message}")
 
             time.sleep(1)  # wait for the robot to settle
 
@@ -447,58 +441,72 @@ class PmGonioSkills(PmSkillDomain):
         self, endeffector_override: str, alignment_frame: str = None,
         execute_movement: bool = True,
     ) -> tuple[bool, str]:
-        call_async = False
-        if alignment_frame is None:
-            alignment_frame = self.PM_ROBOT_GRIPPER_FRAME
+        return self._align_gonio(
+            'right', endeffector_override, alignment_frame, execute_movement)
 
-        if not self.pm_robot_utils.client_align_gonio_right.wait_for_service(timeout_sec=1.0):
-            self.logger.error("Service '/pm_moveit_server/align_gonio_right' not available")
-            return False, "Service '/pm_moveit_server/align_gonio_right' not available"
-        
-        req = pm_moveit_srv.AlignGonio.Request()
-        req.target_frame = alignment_frame
-        req.execute_movement = execute_movement
-        req.endeffector_frame_override = endeffector_override
-
-        if call_async:
-            future = self.pm_robot_utils.client_align_gonio_right.call_async(req)
-            rclpy.spin_until_future_complete(self, future)
-            if future.result() is None:
-                self.logger.error('Service call failed %r' % (future.exception(),))
-                return False, f"Service call failed: {future.exception()}"
-            return future.result().success, future.result().message
-        else:
-            response:pm_moveit_srv.AlignGonio.Response = self.pm_robot_utils.client_align_gonio_right.call(req)
-            if response is None:
-                return False, "Service '/pm_moveit_server/align_gonio_right' returned no response"
-            return response.success, response.message
-        
     def align_gonio_left(
         self, endeffector_override: str, alignment_frame: str = None,
         execute_movement: bool = True,
     ) -> tuple[bool, str]:
-        call_async = False
-        if alignment_frame is None:
-            alignment_frame = self.PM_ROBOT_GRIPPER_FRAME
+        return self._align_gonio(
+            'left', endeffector_override, alignment_frame, execute_movement)
 
-        if not self.pm_robot_utils.client_align_gonio_left.wait_for_service(timeout_sec=1.0):
-            self.logger.error("Service '/pm_moveit_server/align_gonio_left' not available")
-            return False, "Service '/pm_moveit_server/align_gonio_left' not available"
-        
-        req = pm_moveit_srv.AlignGonio.Request()
-        req.target_frame = alignment_frame
-        req.execute_movement = execute_movement
-        req.endeffector_frame_override = endeffector_override
+    def _align_gonio(
+        self, side: str, endeffector_override: str, alignment_frame: str = None,
+        execute_movement: bool = True,
+    ) -> tuple[bool, str]:
+        """Plan first, retract for large joint changes, then replan and execute.
 
-        if call_async:
-            future = self.pm_robot_utils.client_align_gonio_left.call_async(req)
-            rclpy.spin_until_future_complete(self, future)
-            if future.result() is None:
-                self.logger.error('Service call failed %r' % (future.exception(),))
-                return False, f"Service call failed: {future.exception()}"
-            return future.result().success, future.result().message
-        else:
-            response:pm_moveit_srv.AlignGonio.Response = self.pm_robot_utils.client_align_gonio_left.call(req)
-            if response is None:
-                return False, "Service '/pm_moveit_server/align_gonio_left' returned no response"
-            return response.success, response.message
+        A failed trajectory plan may still contain valid solver targets. Those
+        permit the preventive lift; failed angle calculations return no targets.
+        Check-only requests always return the original planning result.
+        """
+        client, stage_1, stage_2, _ = self._gonio_config(side)
+        if not client.wait_for_service(timeout_sec=1.0):
+            return False, f"Service '/pm_moveit_server/align_gonio_{side}' not available"
+        target_frame = alignment_frame if alignment_frame is not None else self.PM_ROBOT_GRIPPER_FRAME
+        plan_request = pm_moveit_srv.AlignGonio.Request(
+            target_frame=target_frame, endeffector_frame_override=endeffector_override,
+            execute_movement=False)
+        plan = client.call(plan_request)
+        if plan is None:
+            return False, f"Service '/pm_moveit_server/align_gonio_{side}' returned no response"
+        if not execute_movement:
+            return plan.success, plan.message
+
+        names = list(plan.joint_names)
+        values = list(plan.joint_values)
+        if len(names) != len(values) or len(names) != 2 or set(names) != {stage_1, stage_2}:
+            return False, f"Alignment returned no valid gonio joint targets: {plan.message}"
+        changes = []
+        for name, target in zip(names, values):
+            current = self.pm_robot_utils.get_current_joint_state(name)
+            if current is None or not math.isfinite(current) or not math.isfinite(target):
+                return False, f"Invalid or missing joint position for '{name}'."
+            changes.append(math.degrees(abs(target - current)))
+
+        max_change = max(changes)
+        threshold = self.GONIO_ALIGNMENT_RETRACT_THRESHOLD_DEG
+        # Targets travel as float32: avoid retracting at exactly the threshold
+        # solely because of roundoff during the radian/degree conversion.
+        needs_retract = max_change > threshold and not math.isclose(
+            max_change, threshold, rel_tol=0.0, abs_tol=1e-6)
+        if needs_retract:
+            distance = self.GONIO_ALIGNMENT_RETRACT_DISTANCE_M
+            self.logger.info(
+                f"Gonio {side} alignment requires {max_change:.4f} deg; "
+                f"retracting head by {distance} m before alignment.")
+            success, message = self.node.gripper_skills.lift_gripper_relative(distance)
+            if not success:
+                return False, f"Failed to retract head before gonio {side} alignment: {message}"
+        elif not plan.success:
+            return False, plan.message
+
+        # Replan from the current state, including any completed head lift.
+        execute_request = pm_moveit_srv.AlignGonio.Request(
+            target_frame=target_frame, endeffector_frame_override=endeffector_override,
+            execute_movement=True)
+        response = client.call(execute_request)
+        if response is None:
+            return False, f"Service '/pm_moveit_server/align_gonio_{side}' returned no response"
+        return response.success, response.message

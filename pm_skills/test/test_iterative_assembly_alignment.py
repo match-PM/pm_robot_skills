@@ -68,8 +68,10 @@ def skill(events):
     )
 
     def align(request):
-        events.append(('align', request.endeffector_frame_override))
-        return moveit_srv.AlignGonio.Response(success=True)
+        if request.execute_movement:
+            events.append(('align', request.endeffector_frame_override))
+        return moveit_srv.AlignGonio.Response(
+            success=True, joint_names=['r1', 'r2'], joint_values=[0.0, 0.0])
     for client in (utils.client_align_gonio_left, utils.client_align_gonio_right):
         client.call.side_effect = align
     utils.client_move_laser_relative.call.return_value = SimpleNamespace(success=True, message='')
@@ -84,6 +86,8 @@ def skill(events):
     domain.node.measurement_skills.correct_frame_with_laser.side_effect = measure
     domain.node.measurement_skills.correct_frame_with_confocal_top.side_effect = measure
     domain.PM_ROBOT_GRIPPER_FRAME = 'PM_Robot_Tool_TCP'
+    domain.GONIO_ALIGNMENT_RETRACT_THRESHOLD_DEG = 1.0
+    domain.GONIO_ALIGNMENT_RETRACT_DISTANCE_M = 0.02
     domain.logger = MagicMock()
     return domain
 
@@ -148,10 +152,28 @@ def test_measure_recalculate_align_order_with_default_two_iterations(skill, even
     assert events == one_iteration * 2
 
 
+def test_large_iterative_alignment_retracts_after_measurement_before_execution(skill, events):
+    import math
+
+    def align(request):
+        events.append(('align' if request.execute_movement else 'plan',
+                       request.endeffector_frame_override))
+        return moveit_srv.AlignGonio.Response(
+            success=True, joint_names=['r1', 'r2'], joint_values=[math.radians(2), 0.0])
+
+    skill.pm_robot_utils.client_align_gonio_right.call.side_effect = align
+    skill.node.gripper_skills.lift_gripper_relative.side_effect = (
+        lambda distance: (events.append(('lift', distance)) or True, ''))
+    assert invoke(skill, iterations=1).success
+    assert events == ([('measure', name) for name in FRAMES]
+                      + [('recalculate', 'instr_1'), ('plan', 'base_target'),
+                         ('lift', 0.02), ('align', 'base_target')])
+
+
 def test_requested_iteration_count_is_used(skill):
     assert invoke(skill, iterations=3).success
     assert skill.pm_robot_utils.recalculate_assembly_instruction.call_count == 3
-    assert skill.pm_robot_utils.client_align_gonio_right.call.call_count == 3
+    assert skill.pm_robot_utils.client_align_gonio_right.call.call_count == 6
 
 
 @pytest.mark.parametrize('sensor', ['laser', 'confocal'])

@@ -42,6 +42,8 @@ class PmSkills(Node):
         self.GRIP_SENSING_END_ROUGH = parameters.grip.sensing_end_rough
         self.GRIPPING_OFFSET = parameters.grip.gripping_offset
         self.RELEASE_LIFT_DISTANCE = parameters.release.lift_distance
+        self.GONIO_ALIGNMENT_RETRACT_THRESHOLD_DEG = parameters.gonio_alignment.retract_threshold_deg
+        self.GONIO_ALIGNMENT_RETRACT_DISTANCE_M = parameters.gonio_alignment.retract_distance_m
 
     def __init__(self) -> None:
         super().__init__('pm_skills')

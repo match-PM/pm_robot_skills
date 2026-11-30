@@ -48,8 +48,9 @@ def skill():
         GONIO_LEFT_STAGE_1='l1', GONIO_LEFT_STAGE_2='l2',
         GONIO_RIGHT_STAGE_1='r1', GONIO_RIGHT_STAGE_2='r2',
     )
-    for client in (utils.client_align_gonio_left, utils.client_align_gonio_right):
-        client.call.return_value = moveit_srv.AlignGonio.Response(success=True)
+    for prefix, client in zip(('l', 'r'), (utils.client_align_gonio_left, utils.client_align_gonio_right)):
+        client.call.return_value = moveit_srv.AlignGonio.Response(
+            success=True, joint_names=[prefix + '1', prefix + '2'], joint_values=[0.0, 0.0])
     utils.client_move_laser_relative.call.return_value = SimpleNamespace(success=True, message='')
     domain.pm_robot_utils = utils
 
@@ -63,6 +64,8 @@ def skill():
     domain.node.measurement_skills.correct_frame_with_laser.return_value = measured
     domain.node.measurement_skills.correct_frame_with_confocal_top.return_value = measured
     domain.PM_ROBOT_GRIPPER_FRAME = 'PM_Robot_Tool_TCP'
+    domain.GONIO_ALIGNMENT_RETRACT_THRESHOLD_DEG = 1.0
+    domain.GONIO_ALIGNMENT_RETRACT_DISTANCE_M = 0.02
     domain.logger = MagicMock()
     return domain
 
@@ -106,7 +109,7 @@ def test_interface_default_is_two_iterations(skill):
     response = invoke(skill)
 
     assert response.success
-    assert skill.pm_robot_utils.client_align_gonio_left.call.call_count == 2
+    assert skill.pm_robot_utils.client_align_gonio_left.call.call_count == 4
     measure = skill.node.measurement_skills.correct_frame_with_laser
     measured = [call.args[0].frame_name for call in measure.call_args_list]
     assert measured == FRAMES * 2
@@ -114,7 +117,7 @@ def test_interface_default_is_two_iterations(skill):
 
 def test_requested_iteration_count_is_used(skill):
     assert invoke(skill, iterations=3).success
-    assert skill.pm_robot_utils.client_align_gonio_left.call.call_count == 3
+    assert skill.pm_robot_utils.client_align_gonio_left.call.call_count == 6
 
 
 @pytest.mark.parametrize('side', ['left', 'right'])
@@ -225,8 +228,9 @@ def test_existing_iterative_services_still_work(skill, side):
 
 @pytest.mark.parametrize('service', ['component', 'gonio'])
 def test_gonio_movement_per_iteration_is_returned(skill, service):
-    # Stage 1 / stage 2 joint readings (rad): pre, pre, post, post per iteration.
-    readings = iter([0.0, 0.0, np.radians(0.5), np.radians(-0.2),
+    # Stage readings (rad): pre, pre, clearance check, check, post, post.
+    readings = iter([0.0, 0.0, 0.0, 0.0, np.radians(0.5), np.radians(-0.2),
+                     np.radians(0.5), np.radians(-0.2),
                      np.radians(0.5), np.radians(-0.2), np.radians(0.6), np.radians(-0.25)])
     skill.pm_robot_utils.get_current_joint_state.side_effect = lambda joint: next(readings)
 

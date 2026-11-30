@@ -13,6 +13,7 @@ import pm_msgs.srv as pm_msg_srv
 import pm_skills_interfaces.srv as pm_skill_srv
 import std_msgs.msg as std_msg
 from assembly_scene_publisher.py_modules.geometry_functions import quaternion_multiply
+from assembly_scene_publisher.py_modules.assembly_instructions import moving_and_target_components
 from assembly_scene_publisher.py_modules.scene_errors import (
     AssemblyFrameNotFoundError,
     AssemblyInstructionNotFoundError,
@@ -517,6 +518,27 @@ class PmGripperSkills(PmSkillDomain):
         return (f"'{component_name}' was returned to '{support_frame}' (no longer gripped, "
                 f'gripper released{vacuum}); the robot stays at the grip pose.')
 
+    def _get_placement_frames(self, component_name):
+        """Resolve placement frames from the component's mounting instruction."""
+        analyzer = self.pm_robot_utils.assembly_scene_analyzer
+        instructions = [
+            instruction for instruction in analyzer.get_all_assembly_instructions()
+            if moving_and_target_components(instruction)[0] == component_name
+        ]
+        if not instructions:
+            raise AssemblyInstructionNotFoundError(
+                f"No assembly instruction found with '{component_name}' as the moving component.")
+        if len(instructions) > 1:
+            raise PmRobotError(
+                f"Multiple assembly instructions found with '{component_name}' as the moving "
+                f"component: {[instruction.id for instruction in instructions]}. "
+                'Cannot determine which instruction to use for placement.')
+
+        instruction = instructions[0]
+        assembly_frame = analyzer.get_assembly_frame_for_instruction(instruction.id).frame_name
+        target_frame = analyzer.get_target_frame_for_instruction(instruction.id).frame_name
+        return instruction, assembly_frame, target_frame
+
     def place_component_callback(self, request:pm_skill_srv.PlaceComponent.Request, response:pm_skill_srv.PlaceComponent.Response):
         self.pm_robot_utils.assembly_scene_analyzer.wait_for_initial_scene_update()
 
@@ -528,9 +550,7 @@ class PmGripperSkills(PmSkillDomain):
             
             gripped_component = self.pm_robot_utils.assembly_scene_analyzer.get_gripped_component()
             
-            assembly_frame = self.pm_robot_utils.assembly_scene_analyzer.get_assembly_frame_for_component(gripped_component)
-
-            target_frame = self.pm_robot_utils.assembly_scene_analyzer.get_target_frame_for_component(gripped_component)
+            instruction, assembly_frame, target_frame = self._get_placement_frames(gripped_component)
 
             self.logger.warn(f"Gripped Component: '{str(gripped_component)}'!")
             self.logger.warn(f"Assembly Frame: '{str(assembly_frame)}'!")
@@ -538,9 +558,6 @@ class PmGripperSkills(PmSkillDomain):
 
             target_component = self.pm_robot_utils.assembly_scene_analyzer.get_component_for_frame_name(target_frame)
             
-            instruction = self.pm_robot_utils.assembly_scene_analyzer.get_assembly_instruction(assembly_component=gripped_component,
-                                                                                                  target_component=target_component)
-
             # recalculate the instruction before creating the place frame
             self.pm_robot_utils.recalculate_assembly_instruction(instruction_id=instruction.id)
 
@@ -681,9 +698,7 @@ class PmGripperSkills(PmSkillDomain):
             
             gripped_component = self.pm_robot_utils.assembly_scene_analyzer.get_gripped_component()
             
-            assembly_frame = self.pm_robot_utils.assembly_scene_analyzer.get_assembly_frame_for_component(gripped_component)
-
-            target_frame = self.pm_robot_utils.assembly_scene_analyzer.get_target_frame_for_component(gripped_component)
+            _, assembly_frame, target_frame = self._get_placement_frames(gripped_component)
 
             target_component = self.pm_robot_utils.assembly_scene_analyzer.get_component_for_frame_name(target_frame)
 
@@ -737,6 +752,7 @@ class PmGripperSkills(PmSkillDomain):
                 ComponentNotFoundError, 
                 RefFrameNotFoundError, 
                 AssemblyFrameNotFoundError,
+                AssemblyInstructionNotFoundError,
                 TargetFrameNotFoundError) as e:
 
                 response.message = str(e)

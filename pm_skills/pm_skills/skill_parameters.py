@@ -35,6 +35,12 @@ class ReleaseParameters:
 
 
 @dataclass(frozen=True)
+class GonioAlignmentParameters:
+    retract_threshold_deg: float
+    retract_distance_m: float
+
+
+@dataclass(frozen=True)
 class FeatureRadius:
     """Surroundings each sensor kind needs clear around a frame [m]."""
     camera: float
@@ -70,12 +76,14 @@ class SkillParameters:
     grip: GripParameters
     release: ReleaseParameters
     line_of_sight: LineOfSightParameters
+    gonio_alignment: GonioAlignmentParameters
     path: str     # file the values were read from
     sha256: str   # of the file content, to tell parameter versions apart
 
     def as_dict(self):
         return {'gripper_frame': self.gripper_frame, 'grip': dict(self.grip.__dict__),
                 'release': dict(self.release.__dict__),
+                'gonio_alignment': dict(self.gonio_alignment.__dict__),
                 'line_of_sight': self.line_of_sight.as_dict()}
 
 
@@ -100,16 +108,22 @@ def load_skill_parameters(path=None):
     if not isinstance(data, dict):
         raise SkillParameterError(f'{path} must contain a mapping.')
 
-    _keys(data, ('gripper_frame', 'grip', 'release', 'line_of_sight'), path, '')
+    _keys(data, ('gripper_frame', 'grip', 'release', 'line_of_sight', 'gonio_alignment'), path, '')
     frame = data['gripper_frame']
     if not isinstance(frame, str) or not frame:
         raise SkillParameterError(f'{path}: gripper_frame must be a frame name.')
+    gonio = _numbers(data['gonio_alignment'], GonioAlignmentParameters, path, 'gonio_alignment')
+    if gonio['retract_threshold_deg'] < 0 or gonio['retract_distance_m'] <= 0:
+        raise SkillParameterError(
+            f'{path}: gonio_alignment.retract_threshold_deg must be nonnegative and '
+            'gonio_alignment.retract_distance_m must be positive.')
     return SkillParameters(
         gripper_frame=frame,
         grip=GripParameters(**_numbers(data['grip'], GripParameters, path, 'grip')),
         release=ReleaseParameters(**_numbers(data['release'], ReleaseParameters, path,
                                              'release')),
         line_of_sight=_line_of_sight(data['line_of_sight'], path),
+        gonio_alignment=GonioAlignmentParameters(**gonio),
         path=str(path), sha256=hashlib.sha256(content).hexdigest())
 
 

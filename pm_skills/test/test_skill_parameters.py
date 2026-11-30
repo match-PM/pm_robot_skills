@@ -54,6 +54,8 @@ def test_node_applies_the_parameters_to_its_constants(tmp_path):
     assert node.PM_ROBOT_GRIPPER_FRAME == 'other_tcp'
     assert node.GRIP_RELATIVE_LIFT_DISTANCE == 0.05
     assert node.RELEASE_LIFT_DISTANCE == 0.02
+    assert node.GONIO_ALIGNMENT_RETRACT_THRESHOLD_DEG == 1.0
+    assert node.GONIO_ALIGNMENT_RETRACT_DISTANCE_M == 0.02
 
 
 @pytest.mark.parametrize('change, text', [
@@ -64,6 +66,11 @@ def test_node_applies_the_parameters_to_its_constants(tmp_path):
     (lambda d: d.update(gripper_frame=''), 'gripper_frame must be a frame name'),
     (lambda d: d.pop('release'), 'missing release'),
     (lambda d: d.pop('line_of_sight'), 'missing line_of_sight'),
+    (lambda d: d.pop('gonio_alignment'), 'missing gonio_alignment'),
+    (lambda d: d['gonio_alignment'].update(retract_distance_m=0), 'must be positive'),
+    (lambda d: d['gonio_alignment'].update(retract_threshold_deg=-1), 'must be nonnegative'),
+    (lambda d: d['gonio_alignment'].update(retract_threshold_deg=float('nan')),
+     'retract_threshold_deg must be a number'),
     (lambda d: d['line_of_sight']['feature_radius'].pop('camera'),
      'missing line_of_sight.feature_radius.camera'),
     (lambda d: d['line_of_sight']['feature_radius'].update(laser=-0.1),

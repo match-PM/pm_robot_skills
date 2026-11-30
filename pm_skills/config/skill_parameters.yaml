@@ -25,6 +25,13 @@ release:
   # Relative move of the gripper after releasing a component.
   lift_distance: 0.02
 
+gonio_alignment:
+  # Before executing alignment, retract the head if either gonio joint's
+  # requested change exceeds this angle. Check-only calls never retract.
+  retract_threshold_deg: 1.0
+  # Positive relative tool Z move [m]; leave the head raised afterward.
+  retract_distance_m: 0.02
+
 line_of_sight:
   # Measurement planning checks (/assembly_manager/check_line_of_sight): a
   # sensor needs the surroundings of a frame clear, not one point, and the

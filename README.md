@@ -168,6 +168,18 @@ not block planning.
 
 Both services fail if the component does not exist, has no gripping frame, or is not on either goniometer.
 
+Executing gonio alignment first requests a plan without movement and compares
+the returned gonio joint targets with their current positions. If either joint
+changes by more than `gonio_alignment.retract_threshold_deg` (default 1 degree),
+the head lifts by `gonio_alignment.retract_distance_m` (default 0.02 m) along
+relative tool Z before replanning and executing the alignment. These values are
+configured in `pm_skills/config/skill_parameters.yaml`. The head stays raised;
+the next measurement or placement approaches its target again. This applies to
+both goniometers, including iterative alignment and alignment during placement.
+Check-only requests never lift or execute movement. A failed initial trajectory
+plan can trigger the lift if valid angle targets were returned and exceed the
+threshold; a failed angle calculation or lift stops alignment.
+
 ```bash
 ros2 service call /pm_skills/align_component_to_gripper pm_skills_interfaces/srv/AlignComponentToGripper "{component_name: 'my_component'}"
 ros2 service call /pm_skills_planning/check_gripper_is_alignable pm_skills_interfaces/srv/CheckGripperIsAlignable "{component_name: 'my_component'}"
