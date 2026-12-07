@@ -17,8 +17,10 @@
 
   <build_depend>pm_skills_interfaces</build_depend>
   <build_depend>pm_msgs</build_depend>
+  <build_depend>pm_opcua_skills_msgs</build_depend>
 
   <exec_depend>pm_skills_interfaces</exec_depend>
+  <exec_depend>pm_opcua_skills_msgs</exec_depend>
   <exec_depend>python3-matplotlib</exec_depend>
   <exec_depend>python3-yaml</exec_depend>
   <exec_depend>ament_index_python</exec_depend>

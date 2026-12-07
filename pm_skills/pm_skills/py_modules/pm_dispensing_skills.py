@@ -10,16 +10,34 @@ import assembly_manager_interfaces.msg as ami_msg
 import pm_moveit_interfaces.srv as pm_moveit_srv
 import pm_msgs.msg as pm_msg
 import pm_msgs.srv as pm_msg_srv
+import pm_opcua_skills_msgs.srv as pm_opcua_srv
+import pm_skills_interfaces.msg as pm_skill_msg
 import pm_skills_interfaces.srv as pm_skill_srv
 import std_msgs.msg as std_msg
 from ament_index_python.packages import get_package_share_directory
 from assembly_scene_publisher.py_modules.scene_errors import RefFrameNotFoundError
 from pm_robot_modules.submodules.pm_dispense_path_generator import DispenseSequenceGenerator
 from pm_robot_primitive_skills.py_modules.PmRobotError import PmRobotError
+from pm_skills.py_modules.gcode_checker import check_gcode
 from pm_skills.py_modules.pm_skill_domain import PmSkillDomain
 
 
 class PmDispensingSkills(PmSkillDomain):
+    # G-code dispensing: axis controller that is switched off while the Windows server
+    # moves the axes.
+    XYZ_AXIS_CONTROLLER = "pm_robot_xyz_axis_controller"
+    # G-code dispensing: safety limit for waiting on ExecuteGCode. Must be longer than the
+    # longest allowed gcode_timeout_ms of pm_opcua_skills_controller (1 h), so that node
+    # always answers first (it aborts the program itself when its timeout is reached).
+    EXECUTE_GCODE_CALL_TIMEOUT_S = 3600.0 + 60.0
+
+    def __init__(self, node) -> None:
+        super().__init__(node)
+        # Progress of the running G-code program. Written by dispense_gcode_callback,
+        # read by gcode_line_callback (another thread).
+        self._gcode_running = False
+        self._gcode_total_lines = 0
+
     def dispense_2k_unity_done_callback(self, msg: std_msg.Bool):
         if msg.data:
             self.dispense_2k_unity_done_event.set()
@@ -352,4 +370,166 @@ class PmDispensingSkills(PmSkillDomain):
             response.success = False
             response.message = str(e)
         return response
+
+    # -------------------------------------------------------------------------------------
+    # G-code dispensing: service /pm_skills/dispense_gcode
+    #
+    #   caller --DispenseGCode--> pm_skills --ExecuteGCode--> pm_opcua_skills_controller
+    #                                                          --OPC UA--> Windows interpreter
+    #   progress: /pm_opcua_skills_controller/gcode_line --> /pm_skills/dispense_gcode_progress
+    # -------------------------------------------------------------------------------------
+
+    def dispense_gcode_callback(self, request: pm_skill_srv.DispenseGCode.Request,
+                                response: pm_skill_srv.DispenseGCode.Response):
+        """
+        Runs a glue G-code program on the real robot.
+
+        Request:  gcode  = the program, one command per line (dialect: gcode_checker.py)
+                  use_1k = True -> 1K dispenser, False -> 2K dispenser
+        Response: success, message, last_line (line where the program ended)
+
+        The caller must prepare the dispenser first: move it above the start of the
+        program, lower it and (1K) open the protection. This skill only runs the program;
+        preparing and retracting stay with the caller, as in dispense_2k_at_path.
+
+        Sequence:
+          1. Real robot only (Unity and Gazebo have no G-code interpreter).
+          2. Format check of the whole program, before anything moves.
+          3. Needed services available?
+          4. Switch the xyz axis controller off: the Windows server moves the axes now.
+          5. ExecuteGCode on pm_opcua_skills_controller; progress is published meanwhile.
+          6. Always afterwards: close the glue valve (backup, Windows closes it too) and
+             switch the axis controller on again.
+        """
+        dispenser = '1K' if request.use_1k else '2K'
+        response.success = False
+        response.last_line = 0
+        try:
+            # 1. Real robot only.
+            if self.pm_robot_utils.get_mode() != self.pm_robot_utils.REAL_MODE:
+                raise PmRobotError('G-code dispensing is only available on the real robot')
+
+            # 2. Format check. The cleaned lines are sent, so the line numbers the server
+            #    reports match this list (line 1 = lines[0]).
+            lines = check_gcode(request.gcode)
+
+            # 3. The OPC UA node and the valve of the selected dispenser must be reachable.
+            valve_off_client = (self.pm_robot_utils.client_dips_1k_off if request.use_1k
+                                else self.pm_robot_utils.client_dips_2k_off)
+            for client in (self.execute_gcode_client, valve_off_client):
+                if not client.wait_for_service(timeout_sec=2.0):
+                    raise PmRobotError(f"Service '{client.srv_name}' is not available!")
+
+            # 4. Hand the axes over to the Windows server. If this fails, nothing has moved.
+            self.logger.info(f'Starting G-code program: {len(lines)} lines, {dispenser} dispenser')
+            self.pm_robot_utils.set_controller_activation(self.XYZ_AXIS_CONTROLLER, activate=False)
+
+            # 5. + 6. Run the program; the cleanup runs in every case.
+            result = None
+            try:
+                self._gcode_total_lines = len(lines)
+                self._gcode_running = True
+                self._publish_gcode_progress(0)
+                result = self._call_execute_gcode('\n'.join(lines), request.use_1k)
+            finally:
+                self._gcode_running = False
+                # No answer -> program state unknown -> leave the controller off.
+                cleanup_problems = self._gcode_cleanup(valve_off_client,
+                                                       reactivate_controller=result is not None)
+
+            if result is None:
+                raise PmRobotError('pm_opcua_skills_controller did not answer, the program '
+                                   f'state is unknown: {cleanup_problems}')
+            response.last_line = result.last_line
+            if not result.success:
+                raise PmRobotError(f'G-code program failed at line {result.last_line}: '
+                                   f'{result.message}'
+                                   + (f'; {cleanup_problems}' if cleanup_problems else ''))
+            if cleanup_problems:
+                raise PmRobotError(f'G-code program finished, but: {cleanup_problems}')
+
+            self._publish_gcode_progress(len(lines))
+            response.success = True
+            response.message = (f'G-code program finished ({len(lines)} lines, '
+                                f'{dispenser} dispenser)')
+            self.logger.info(response.message)
+
+        # PmRobotError, GCodeFormatError, and anything unexpected: an exception must not
+        # leave this callback, it would stop the whole pm_skills node.
+        except Exception as e:
+            response.success = False
+            response.message = str(e)
+            self.logger.error(f'G-code dispensing failed: {response.message}')
+        return response
+
+    def _call_execute_gcode(self, program: str, use_1k: bool):
+        """
+        Calls ExecuteGCode on pm_opcua_skills_controller and waits for the answer, which
+        comes when the program has ended.
+
+        Returns the response, or None if the node did not answer within
+        EXECUTE_GCODE_CALL_TIMEOUT_S (node crashed or hangs).
+        """
+        gcode_request = pm_opcua_srv.ExecuteGCode.Request()
+        gcode_request.gcode = program
+        gcode_request.use_1k = use_1k
+        # call_async + own deadline instead of call(): call() would wait forever if the
+        # node died during the program.
+        future = self.execute_gcode_client.call_async(gcode_request)
+        deadline = time.monotonic() + self.EXECUTE_GCODE_CALL_TIMEOUT_S
+        while not future.done():
+            if time.monotonic() > deadline:
+                self.execute_gcode_client.remove_pending_request(future)
+                return None
+            time.sleep(0.1)
+        return future.result()
+
+    def _gcode_cleanup(self, valve_off_client, reactivate_controller: bool) -> str:
+        """
+        Runs after every G-code program, also after errors. Every step is tried, even if
+        an earlier one failed.
+
+        Returns '' if all went well, otherwise what went wrong.
+        """
+        problems = []
+
+        # Backup only: the Windows server closes the valve itself at every end of a program.
+        try:
+            valve_response = valve_off_client.call(pm_msg_srv.EmptyWithSuccess.Request())
+            if not valve_response.success:
+                problems.append(f"closing the glue valve failed ('{valve_off_client.srv_name}')")
+        except Exception as e:
+            problems.append(f'closing the glue valve failed: {e}')
+
+        if reactivate_controller:
+            try:
+                self.pm_robot_utils.set_controller_activation(self.XYZ_AXIS_CONTROLLER,
+                                                              activate=True)
+            except Exception as e:
+                problems.append(f'switching {self.XYZ_AXIS_CONTROLLER} on again failed: {e}')
+        else:
+            # The Windows server may still be moving the axes: ROS must not take them back.
+            problems.append(f'{self.XYZ_AXIS_CONTROLLER} was left OFF on purpose; check the '
+                            'machine, then switch it on again')
+
+        for problem in problems:
+            self.logger.error(problem)
+        return '; '.join(problems)
+
+    def gcode_line_callback(self, msg: std_msg.UInt32):
+        """
+        Topic /pm_opcua_skills_controller/gcode_line: the line the Windows server is
+        executing. Turned into the progress topic while a program runs.
+        """
+        if self._gcode_running:
+            self._publish_gcode_progress(msg.data)
+
+    def _publish_gcode_progress(self, line: int):
+        """Publishes line X of N and the percentage (working on line 5 of 10 = 50 %)."""
+        total = self._gcode_total_lines
+        msg = pm_skill_msg.DispenseGCodeProgress()
+        msg.current_line = min(int(line), total)
+        msg.total_lines = total
+        msg.progress_percent = 100.0 * msg.current_line / total if total > 0 else 0.0
+        self.dispense_gcode_progress_pub.publish(msg)
 

@@ -18,6 +18,7 @@ find_package(pm_vision_interfaces REQUIRED)
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/BoolStamped.msg"
   "msg/Float64Stamped.msg"
+  "msg/DispenseGCodeProgress.msg"
   "srv/ConfocalLaser.srv"
   "srv/DispenseAdhesive.srv"
   "srv/ExecuteVision.srv"
@@ -40,6 +41,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/EdgeScan.srv"
   "srv/AssessHexapodCalibration.srv"
   "srv/DispensePathUnity.srv"
+  "srv/DispenseGCode.srv"
   "action/EmptyCalibration.action"
   "action/SmarpodCalibration.action"
   "action/SmarpodBallRepeatability.action"

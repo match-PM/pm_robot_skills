@@ -26,6 +26,9 @@ class PmSkillDomain:
         self.dispense_2k_unity_done_event = node.dispense_2k_unity_done_event
         self.adapt_frame_client = node.adapt_frame_client
         self.client_move_robot_tool_to_frame = node.client_move_robot_tool_to_frame
+        # G-code dispensing (used by PmDispensingSkills).
+        self.execute_gcode_client = node.execute_gcode_client
+        self.dispense_gcode_progress_pub = node.dispense_gcode_progress_pub
 
         # Constants used by the split-out skill implementations.
         self.PM_ROBOT_GRIPPER_FRAME = node.PM_ROBOT_GRIPPER_FRAME

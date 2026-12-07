@@ -1,0 +1,6 @@
+string gcode
+bool use_1k
+---
+bool success
+string message
+uint32 last_line

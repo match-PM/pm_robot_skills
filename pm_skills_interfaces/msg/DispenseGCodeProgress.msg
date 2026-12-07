@@ -1,0 +1,3 @@
+uint32 current_line
+uint32 total_lines
+float32 progress_percent

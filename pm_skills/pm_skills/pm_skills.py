@@ -10,6 +10,8 @@ from tf2_ros import Buffer, TransformListener
 import assembly_manager_interfaces.srv as ami_srv
 import pm_moveit_interfaces.srv as pm_moveit_srv
 import pm_msgs.srv as pm_msg_srv
+import pm_opcua_skills_msgs.srv as pm_opcua_srv
+import pm_skills_interfaces.msg as pm_skill_msg
 import pm_skills_interfaces.srv as pm_skill_srv
 import pm_skills_interfaces.action as pm_skill_action
 import std_msgs.msg as std_msg
@@ -68,6 +70,11 @@ class PmSkills(Node):
         self.dispense_2k_unity_done_event = threading.Event()
         self.adapt_frame_client = self.create_client(ami_srv.ModifyPoseAbsolut, '/assembly_manager/modify_frame_absolut')
         self.client_move_robot_tool_to_frame = self.create_client(pm_moveit_srv.MoveToFrame, "/pm_moveit_server/move_tool_to_frame")
+        # G-code dispensing: the OPC UA node that runs the program on the Windows server.
+        # Reentrant group, so its answer can arrive while dispense_gcode_callback waits.
+        self.execute_gcode_client = self.create_client(pm_opcua_srv.ExecuteGCode, '/pm_opcua_skills_controller/ExecuteGCode', callback_group=self.callback_group_re)
+        # G-code dispensing: progress of the running program (line X of N, percent).
+        self.dispense_gcode_progress_pub = self.create_publisher(pm_skill_msg.DispenseGCodeProgress, self.get_name() + '/dispense_gcode_progress', 10)
         self.logger = self.get_logger()
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
@@ -214,6 +221,12 @@ class PmSkills(Node):
 
         self.srv_dispense_2k_at_points_adv = self.create_service(pm_skill_srv.DispenseAtPointsAdv, self.get_name()+'/dispense_2k_at_frames_adv', self.dispensing_skills.dispense_2k_at_frames_adv_callback, callback_group=self.callback_group_me)
         self.srv_uv_cure_adv = self.create_service(pm_msg_srv.UVCuringSkill, self.get_name()+'/uv_cure', self.uv_skills.uv_cure_adv_callback, callback_group=self.callback_group_me)
+
+        # G-code dispensing on the real robot: /pm_skills/dispense_gcode runs a glue program
+        # through pm_opcua_skills_controller. The line topic of that node is turned into
+        # /pm_skills/dispense_gcode_progress (reentrant, so it fires while the service waits).
+        self.srv_dispense_gcode = self.create_service(pm_skill_srv.DispenseGCode, self.get_name()+'/dispense_gcode', self.dispensing_skills.dispense_gcode_callback, callback_group=self.callback_group_me)
+        self.gcode_line_subscriber = self.create_subscription(std_msg.UInt32, '/pm_opcua_skills_controller/gcode_line', self.dispensing_skills.gcode_line_callback, 10, callback_group=self.callback_group_re)
 
         # Passes the dispense start frame to Unity in the request so Unity can attach
         # the visualized adhesive bead to that frame's parent component.
