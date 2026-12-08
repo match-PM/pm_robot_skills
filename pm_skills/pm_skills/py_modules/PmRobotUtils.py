@@ -615,7 +615,8 @@ class PmRobotUtils(PrimitiveSkillsUtils):
 
     def _check_for_valid_laser_measurement(self):
         # down movement
-        if self.get_mode() == self.REAL_MODE:
+        mode = self.get_mode()
+        if mode == self.REAL_MODE:
             # values =[]
             # time.sleep(0.2)
             # time_sleep = 0.4
@@ -642,7 +643,7 @@ class PmRobotUtils(PrimitiveSkillsUtils):
                 self._node.get_logger().warn(f"Laser Measurement Valid - False")
                 return False
 
-        elif self.get_mode() == self.UNITY_MODE:
+        elif mode == self.UNITY_MODE:
             value = self.get_laser_measurement(unit='um')
             if (value > 299.0) or(value  < -299.0):
                 self._node.get_logger().warn(f"Laser Measurement Valid - False")
@@ -650,8 +651,7 @@ class PmRobotUtils(PrimitiveSkillsUtils):
             else:
                 return True
         else: 
-            self._node.get_logger().warn(f"Get laser measurement not implmentet for this mode {self.get_mode()}")
-            raise RuntimeError("This should not happen.")
+            raise PmRobotError(f"Laser measurement validation not implemented for robot mode {mode}")
 
     def wait_for_joints_reached(self, 
                                 joint_names:list[str], 
