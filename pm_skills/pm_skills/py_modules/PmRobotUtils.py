@@ -637,15 +637,19 @@ class PmRobotUtils(PrimitiveSkillsUtils):
             #     #self._node.get_logger().warn(f"Laser Measurement Valid - True")
             #     return True
             
-            if self.get_laser_measurement(unit='um') > -9998.99:
+            # pm_client maps the Keyence out-of-range codes (-9998.99/-9999.99)
+            # and bad/stale reads to NaN, so a non-finite value means
+            # "not valid" here and must not raise.
+            value = self._get_raw_laser_measurement()
+            if math.isfinite(value) and value > -9998.99:
                 return True
             else:
                 self._node.get_logger().warn(f"Laser Measurement Valid - False")
                 return False
 
         elif mode == self.UNITY_MODE:
-            value = self.get_laser_measurement(unit='um')
-            if (value > 299.0) or(value  < -299.0):
+            value = self._get_raw_laser_measurement()
+            if not math.isfinite(value) or (value > 299.0) or (value < -299.0):
                 self._node.get_logger().warn(f"Laser Measurement Valid - False")
                 return False
             else:
@@ -751,17 +755,16 @@ class PmRobotUtils(PrimitiveSkillsUtils):
         """
         return self._current_joint_state_positions.get(joint_name, None)
     
-    def get_laser_measurement(self, unit:str = "m")-> float:
+    def _get_raw_laser_measurement(self) -> float:
         """
-        Method to get the laser measurement from the laser sensor
-        
-        Returns:
-            float: _description_
+        Read the raw laser measurement in um without validating it.
+
+        Returns NaN when the sensor is out of range or has no fresh data.
+        Raises PmRobotError only if the service itself is not reachable.
         """
-        
         if not self.client_get_laser_mes.wait_for_service(timeout_sec=1.0):
             raise PmRobotError(f"Service '{self.client_get_laser_mes.srv_name}' not available")
-        
+
         req = pm_msg_srv.LaserGetMeasurement.Request()
 
         response:pm_msg_srv.LaserGetMeasurement.Response = self.client_get_laser_mes.call(req)
@@ -769,12 +772,28 @@ class PmRobotUtils(PrimitiveSkillsUtils):
         if response is None:
             raise PmRobotError("Laser measurement service returned no response")
 
-        if not math.isfinite(response.measurement):
+        return response.measurement
+
+    def get_laser_measurement(self, unit:str = "m")-> float:
+        """
+        Method to get the laser measurement from the laser sensor
+
+        Returns:
+            float: measurement in the requested unit
+
+        Raises:
+            PmRobotError: if the service is unavailable or the value is not
+            finite (sensor out of range or no fresh data). Use
+            _check_for_valid_laser_measurement() to test without raising.
+        """
+        measurement = self._get_raw_laser_measurement()
+
+        if not math.isfinite(measurement):
             raise PmRobotError("Laser measurement is unavailable or invalid")
-        
+
         multiplier = self._get_multiplier(unit)
 
-        return response.measurement * multiplier
+        return measurement * multiplier
     
     def get_confocal_top_measurement(self, unit:str = "m")->float:
         """

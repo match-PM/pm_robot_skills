@@ -784,7 +784,7 @@ class PmRobotCalibrationUtils():
 
         request_execute_vision_bottom = ExecuteVision.Request()
         request_execute_vision_bottom.camera_config_filename = camera_file_name
-        request_execute_vision_bottom.image_display_time = -1
+        request_execute_vision_bottom.image_display_time = 10
         request_execute_vision_bottom.process_filename = f"PM_Robot_Calibration/{process_file_name}"
         request_execute_vision_bottom.process_uid = process_name
 

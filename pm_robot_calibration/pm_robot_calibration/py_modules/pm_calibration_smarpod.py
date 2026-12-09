@@ -1246,7 +1246,21 @@ class PmRobotCalibrationSmarpod:
                 self._logger.warning(f"Initial measurement SUCCESSED! Current value {measurement_mm} mm.")
 
             except PmRobotMeasurementError as e:
-                raise PmRobotError(f"Initial Measurement on calibration ball failed. Make sure the hexapod is already routhgly calibrated so that the distance sensor hits the top of the ball and shows a measurement value of 0.0!")
+                # Typical cause: the stored sphere offset (CAL_Smarpod_J__t__P) no longer matches the
+                # real ball (e.g. ball/chuck remounted or startup_pivot changed), so the sensor is moved
+                # to the top of the model sphere, a few mm away from the real one. An all-zero
+                # CAL_Smarpod_J__t__P makes spawn_smarpod_calibration_sphere_frame() fall back to the
+                # nominal Smarpod_Part_Spawn frame; this calibration then overwrites it.
+                raise PmRobotError(
+                    "Initial measurement on calibration ball failed. Make sure the hexapod is already "
+                    "roughly calibrated so that the distance sensor hits the top of the ball and shows a "
+                    "measurement value of about 0.0! "
+                    f"Hint: if the sensor does not reach the top of the ball, the stored sphere offset "
+                    f"'{HexapodConstants.CALIBRATION_FILE_JOINT_NAME_SPHERE}' may be outdated. Set its "
+                    "x/y/z_offset to 0.0 in the joint calibration file to fall back to the nominal "
+                    f"'{HexapodConstants.BALL_ENDEFFECTOR}' frame, then restart the calibration. "
+                    f"Sensor error: {e}"
+                )
 
             for x_pos, y_pos in positions:
                 for command in orientation_commands:
@@ -1392,15 +1406,25 @@ class PmRobotCalibrationSmarpod:
         return result
         
     def spawn_smarpod_calibration_sphere_frame(self):
-        current_transform_sphere = self.pm_calibration_utils.get_current_joint_calibration_transform(HexapodConstants.CALIBRATION_FILE_JOINT_NAME_SPHERE)
-            
+        try:
+            current_transform_sphere = self.pm_calibration_utils.get_current_joint_calibration_transform(HexapodConstants.CALIBRATION_FILE_JOINT_NAME_SPHERE)
+        except PmRobotError as e:
+            self._logger.warning(f"No stored sphere offset available, using default sphere frame: {e}")
+            current_transform_sphere = None
+
         spawn_request = ami_srv.CreateRefFrame.Request()
         spawn_request.ref_frame.frame_name = "CAL_Sphere_Center"
         spawn_request.ref_frame.parent_frame = HexapodConstants.SMARPOD_CS_PLATFORM_PIVOT
 
-        if (current_transform_sphere.translation.x != 0 and
-            current_transform_sphere.translation.y != 0 and
-            current_transform_sphere.translation.z != 0):
+        # An all-zero offset marks a not-yet-calibrated sphere. A single zero
+        # component is a valid calibration result and must not trigger the fallback.
+        if current_transform_sphere is not None and any(
+            value != 0.0 for value in (
+                current_transform_sphere.translation.x,
+                current_transform_sphere.translation.y,
+                current_transform_sphere.translation.z,
+            )
+        ):
 
             spawn_request.ref_frame.pose.position.x = current_transform_sphere.translation.x
             spawn_request.ref_frame.pose.position.y = current_transform_sphere.translation.y

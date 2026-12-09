@@ -65,7 +65,7 @@ class PmRobotCalibrationCameras:
                 # measure frame with bottom cam
                 request_execute_vision_bottom = ExecuteVision.Request()
                 request_execute_vision_bottom.camera_config_filename = self.pm_robot_utils.get_cam_file_name_bottom()
-                request_execute_vision_bottom.image_display_time = -1
+                request_execute_vision_bottom.image_display_time = 10
                 request_execute_vision_bottom.process_filename = "PM_Robot_Calibration/Camera_Calibration_Bottom_Process.json"
                 request_execute_vision_bottom.process_uid = f"Cam_Cal_B_{iter}"
 
@@ -80,7 +80,7 @@ class PmRobotCalibrationCameras:
                 # measure frame with top cam
                 request_execute_vision_top = ExecuteVision.Request()
                 request_execute_vision_top.camera_config_filename = self.pm_robot_utils.get_cam_file_name_top()
-                request_execute_vision_top.image_display_time = -1
+                request_execute_vision_top.image_display_time = 10
                 request_execute_vision_top.process_filename = "PM_Robot_Calibration/Camera_Calibration_Top_Process.json"
                 request_execute_vision_top.process_uid = f"Cam_Cal_T_{iter}"
 
@@ -337,7 +337,7 @@ class PmRobotCalibrationCameras:
             vision_request = ExecuteVision.Request()
             vision_request.process_filename = f"Assembly_Manager/Frames/{unique_identifier}Vision_Dynamic.json"
             vision_request.process_uid = "Cal_Calibrate_Cube"
-            vision_request.image_display_time = -1
+            vision_request.image_display_time = 10
             vision_request.camera_config_filename = self.pm_robot_utils.get_cam_file_name_top()
 
 

@@ -975,7 +975,7 @@ class PmForceSkills(PmSkillDomain):
                 # --- Schritt 2: Vision-Messung durchfuehren ---
                 vision_request = ExecuteVision.Request()
                 vision_request.camera_config_filename = request.camera_config_filename
-                vision_request.image_display_time = -1
+                vision_request.image_display_time = 10
                 vision_request.process_filename = request.process_filename
                 vision_request.process_uid = f"Edge_Scan_{scan_number}"
  

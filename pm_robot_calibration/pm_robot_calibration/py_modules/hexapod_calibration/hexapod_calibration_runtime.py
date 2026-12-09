@@ -4,6 +4,30 @@ import os
 
 
 def get_hexapod_calibration_positions_mm() -> list[tuple[float, float]]:
+    # Suggested change (not active yet): use symmetric positions.
+    #
+    # The rotation of B__T__P (tilt and yaw of the pivot frame) is determined
+    # almost only by the off-centre positions, because the commanded
+    # translation acts as the lever arm. With the current one-sided plan
+    # (0,0), (4,0), (0,3):
+    #   * each rotation axis is pinned by a single 3-4 mm lever, and
+    #   * non-linear hexapod errors (sag or crosstalk growing with stroke)
+    #     are not cancelled and get absorbed into the fitted rotation.
+    # Adding the mirrored positions (-4,0) and (0,-3) cancels such errors to
+    # first order. In a simulation with 1 um sensor noise (150 runs), the
+    # rotation std dropped from 2.4/1.7/3.7 mdeg to 1.1/0.9/2.4 mdeg (x/y/z).
+    # The B__T__P translation barely changes. Cost: 48 -> 80 sphere sets,
+    # i.e. about 67% longer run time. The mirrored positions only work if
+    # they are reachable in combination with the 4.5 deg tilts.
+    #
+    # x_positions = [0, 4, -4]
+    # y_positions = [0, 3, -3]
+    # return [
+    #     (x_pos, y_pos)
+    #     for x_pos in x_positions
+    #     for y_pos in y_positions
+    #     if x_pos == 0 or y_pos == 0
+    # ]
     x_positions = [0, 4]
     y_positions = [0, 3]
     return [

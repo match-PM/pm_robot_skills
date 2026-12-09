@@ -66,7 +66,7 @@ class PmRobotDistanceSensorCalibration:
             
             request_execute_vision_bottom = ExecuteVision.Request()
             request_execute_vision_bottom.camera_config_filename = self.pm_robot_utils.get_cam_file_name_bottom()
-            request_execute_vision_bottom.image_display_time = -1
+            request_execute_vision_bottom.image_display_time = 10
             request_execute_vision_bottom.process_filename = "PM_Robot_Calibration/Calibration_Laser_xy_on_Camera_Bottom.json"
             request_execute_vision_bottom.process_uid = f"Laser_xy_on_Cam_Bottom"
 
@@ -209,7 +209,7 @@ class PmRobotDistanceSensorCalibration:
             
             request_execute_vision_bottom = ExecuteVision.Request()
             request_execute_vision_bottom.camera_config_filename = self.pm_robot_utils.get_cam_file_name_bottom()
-            request_execute_vision_bottom.image_display_time = -1
+            request_execute_vision_bottom.image_display_time = 10
             request_execute_vision_bottom.process_filename = "PM_Robot_Calibration/Calibration_Confocal_Top_xy_on_Camera_Bottom.json"
             request_execute_vision_bottom.process_uid = f"Confocal_xy_on_Cam_Bottom"
 
