@@ -514,9 +514,18 @@ class PmAlignmentSearchSkills(PmSkillDomain):
                     'link pairs and the Allowed Collision Matrix.'
                 )
             elif 'ik solution not found' in normalized_message:
+                limits_hint = (
+                    'the SmarPod workspace/joint limits'
+                    if use_hexapod
+                    else 'the X/Y/Z/T joint limits of the robot head'
+                )
                 diagnosis = (
-                    'MoveIt could not find inverse kinematics for this pose. '
-                    'Verify the frame transform and SmarPod workspace/joint limits.'
+                    f'MoveIt could not find inverse kinematics for this {mover} '
+                    f'pose. Verify the frame transform and {limits_hint}. If the '
+                    'pm_moveit server log shows "IK solution does not match target '
+                    'pose within tolerance", the pose is reachable but the solver '
+                    'stopped above the 1 um accuracy check; retry, or check the '
+                    'KDL epsilon in kinematics.yaml.'
                 )
             elif 'planing failed' in normalized_message or 'planning failed' in normalized_message:
                 diagnosis = (

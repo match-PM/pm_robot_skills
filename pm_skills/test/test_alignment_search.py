@@ -322,6 +322,58 @@ def test_plan_failure_explains_initial_preflight_stage():
     assert 'alignment subscription was not started' in message
 
 
+@pytest.mark.parametrize(
+    ('use_hexapod', 'expected', 'unexpected'),
+    [
+        (False, 'X/Y/Z/T joint limits of the robot head', 'SmarPod'),
+        (True, 'SmarPod workspace/joint limits', 'robot head'),
+    ],
+)
+def test_ik_failure_hint_names_the_used_mover(use_hexapod, expected, unexpected):
+    """The IK hint names the mover that was planned, not always the SmarPod."""
+    class FakeResponse:
+        success = False
+        message = 'IK solution not found!'
+
+    class FakeClient:
+        srv_name = '/move_to_pose'
+
+        @staticmethod
+        def wait_for_service(timeout_sec):
+            return timeout_sec == 1.0
+
+        @staticmethod
+        def call(_request):
+            return FakeResponse()
+
+    class FakeLogger:
+        @staticmethod
+        def info(_message):
+            pass
+
+    skill = PmAlignmentSearchSkills.__new__(PmAlignmentSearchSkills)
+    skill._move_smarpod_to_pose_client = FakeClient()
+    skill._move_tool_to_pose_client = FakeClient()
+    skill._logger = FakeLogger()
+    pose = Pose()
+    pose.orientation.w = 1.0
+
+    with pytest.raises(PmRobotError) as raised:
+        skill._plan_pose(
+            pose,
+            use_hexapod=use_hexapod,
+            endeffector_frame='focus_point',
+            local_offset_um=(0.0, 0.0, 0.0),
+            check_index=1,
+            check_count=5,
+        )
+
+    diagnosis = str(raised.value).split('xyzw. ', 1)[1].split(' MoveIt response:', 1)[0]
+    assert expected in diagnosis
+    assert unexpected not in diagnosis
+    assert 'IK solution does not match target pose within tolerance' in diagnosis
+
+
 def test_measurements_csv_contains_timestamps_and_positions(tmp_path):
     """CSV output preserves both clocks and all sampled position coordinates."""
     image_path = tmp_path / 'alignment.png'
