@@ -401,12 +401,22 @@ class VisionSkillsNode(Node):
                         self.tf_buffer,
                         self._logger
                     )
-                    self._logger.info(
-                        f"Applying rotation of {correction_angle_deg} deg about {rot_axis}-axis "
-                        f"to frame '{request.frame_name}' from camera TCP '{camera_tcp_frame}'."
+                    relative_before_deg = self._relative_angle_deg(
+                        camera_pose.transform.rotation, world_pose.transform.rotation, rot_axis
                     )
                     world_pose.transform.rotation = self._apply_world_rotation(
                         camera_pose.transform.rotation, rot_axis, correction_angle_deg
+                    )
+                    relative_after_deg = self._relative_angle_deg(
+                        camera_pose.transform.rotation, world_pose.transform.rotation, rot_axis
+                    )
+                    # Vision frames must have the orientation of the camera TCP; a large
+                    # 'before' value (e.g. ~180 deg) means the frame definition violates this.
+                    self._logger.info(
+                        f"Applying rotation of {correction_angle_deg} deg about {rot_axis}-axis "
+                        f"to frame '{request.frame_name}' from camera TCP '{camera_tcp_frame}'. "
+                        f"Frame angle relative to camera TCP about {rot_axis}: "
+                        f"before {relative_before_deg:.4f} deg, after {relative_after_deg:.4f} deg."
                     )
                     modify_orientation = True
                 else:
@@ -503,6 +513,21 @@ class VisionSkillsNode(Node):
             frozenset(('x', 'z')): 'y',
             frozenset(('y', 'z')): 'x',
         }.get(frozenset((suffix_1, suffix_2)))
+
+    @staticmethod
+    def _relative_angle_deg(reference: Quaternion, orientation: Quaternion, rot_axis: str) -> float:
+        """Angle (deg) of ``orientation`` relative to ``reference`` about ``rot_axis``.
+
+        Uses the same 'xyz' Euler convention as :meth:`_apply_world_rotation`;
+        the result is in (-180, 180].
+        """
+        axis_index = {'x': 0, 'y': 1, 'z': 2}.get(rot_axis)
+        if axis_index is None:
+            raise ValueError(f"Unknown rotation axis '{rot_axis}'.")
+        reference_rot = R.from_quat([reference.x, reference.y, reference.z, reference.w])
+        orientation_rot = R.from_quat([orientation.x, orientation.y, orientation.z, orientation.w])
+        relative = reference_rot.inv() * orientation_rot
+        return float(relative.as_euler('xyz', degrees=True)[axis_index])
 
     @staticmethod
     def _apply_world_rotation(orientation: Quaternion, rot_axis: str, angle_deg: float) -> Quaternion:
